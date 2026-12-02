@@ -11,7 +11,8 @@ name: Live Gemini tests
 #      reach the secret: the job is skipped for them.
 #   2. Actions → Live Gemini tests → Run workflow (or the API). Optionally give
 #      a pull request number to test that PR merged with its base; leave it
-#      blank to test the branch chosen in "Use workflow from".
+#      blank to test the branch chosen in "Use workflow from". A number that
+#      names a fork's pull request is refused before anything is checked out.
 #
 # Each run uploads the per-test results, every played transcript, the
 # pipeline diagnostic and a ledger of requests (how many were sent, and how
@@ -53,6 +54,7 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
+      pull-requests: read
     steps:
       # Inputs reach shell only through env, and the PR number must be a
       # number before it is used to build a ref.
@@ -68,12 +70,38 @@ jobs:
             echo "::error::diagnostic_runs must be a whole number, got '$RUNS'"; exit 1
           fi
 
+      # A manual run with a PR number must meet the same rule the label path
+      # does: the PR's head lives in this repository, so a fork's code never
+      # runs with the key. The merge commit is read in the same request and
+      # checked out by SHA, so the code tested is the code this step checked,
+      # not whatever the merge ref points at a moment later.
+      - name: Resolve the pull request
+        id: pr
+        if: inputs.pr != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ inputs.pr }}
+        run: |
+          # "-" stands in for a missing value, so read never sees an empty field.
+          info=$(gh api "repos/$REPO/pulls/$PR" \
+            --jq '"\(.head.repo.full_name // "-") \(.state) \(.merge_commit_sha // "-")"')
+          read -r head_repo state sha <<< "$info"
+          if [ "$head_repo" != "$REPO" ]; then
+            echo "::error::PR #$PR comes from '$head_repo', not $REPO. Live runs never test fork code."; exit 1
+          fi
+          if [ "$state" != "open" ] || [ "$sha" = "-" ]; then
+            echo "::error::PR #$PR is $state or has no merge commit (it may conflict with its base)."; exit 1
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
       # On a labeled pull request the default ref is already the PR merged
-      # with its base. On a manual run with a PR number, use the same merge ref.
+      # with its base. On a manual run with a PR number, use the merge commit
+      # resolved above.
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.pr && format('refs/pull/{0}/merge', inputs.pr) || '' }}
+          ref: ${{ steps.pr.outputs.sha || '' }}
           persist-credentials: false
 
       # Without a key every live test skips, and a run of skips reads as a
