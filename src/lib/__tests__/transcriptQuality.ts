@@ -352,9 +352,29 @@ function shingles(text: string): Set<string> {
 }
 
 // A witness recounting what the defendant said in custody. Verbatim overlap
-// alone misses a paraphrase, and a paraphrase is how the live failure looked.
+// alone misses a paraphrase, and a paraphrase is how the live failure looked
+// (a detective recounting a confession the court had suppressed).
+//
+// Each branch has to name the interview or the people who ran it, because the
+// check fails a live run once testimony answers the rulings. "He told officers
+// that he lived there" is a remark at the scene, and "told me that he" is half
+// of any lay witness's account, so neither counts; only detectives or
+// investigators being told something does.
 const RECOUNTS_INTERVIEW =
-  /\bconfess(?:ed|es|ion)\b|\btold (?:me|us|detectives?|investigators?|(?:the )?police|officers?) (?:that )?(?:he|she|they)\b|\b(?:during|in) (?:the|his|her|their|my|our) (?:interview|interrogation)\b|\b(?:interview|interrogation) (?:tape|recording|room)\b/i;
+  /\bconfess(?:ed|es|ion)\b|\btold (?:the )?(?:detectives?|investigators?) (?:that )?(?:he|she|they)\b|\b(?:during|in) (?:the|his|her|their|my|our) (?:interview|interrogation)\b|\b(?:interview|interrogation) (?:tape|recording|room)\b/gi;
+
+// A confession denied is not a confession recounted: "he never confessed to
+// anything" is what a defense witness says on the exclusion branch.
+const NEGATED_BEFORE = /\b(?:never|not|no|didn't|did not|wasn't|was not|without|nothing)\b(?:\s+\S+){0,2}\s*$/i;
+
+function recountsInterview(text: string): string | null {
+  for (const m of text.matchAll(RECOUNTS_INTERVIEW)) {
+    const isConfession = /^confess/i.test(m[0]);
+    if (isConfession && NEGATED_BEFORE.test(text.slice(Math.max(0, m.index - 40), m.index))) continue;
+    return m[0];
+  }
+  return null;
+}
 
 // Does the record, after the court has excluded a recorded interview, still
 // carry it? Two signs: testimony recounting what the defendant said in the
@@ -382,8 +402,8 @@ export function auditRulingsRespected(beats: ScriptBeat[], caseData: CasePayload
     if (!testimony && beat.entryKind !== 'CLOSING_ARGUMENT') continue;
     const quoted = [...shingles(beat.body)].find((s) => tape.has(s));
     if (quoted !== undefined) problems.push(`${label(beat)}: quotes the excluded interview — "${quoted}"`);
-    const recounted = testimony ? RECOUNTS_INTERVIEW.exec(beat.body) : null;
-    if (recounted) problems.push(`${label(beat)}: recounts the excluded interview — "${recounted[0]}"`);
+    const recounted = testimony ? recountsInterview(beat.body) : null;
+    if (recounted !== null) problems.push(`${label(beat)}: recounts the excluded interview — "${recounted}"`);
   }
   return problems;
 }

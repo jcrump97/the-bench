@@ -124,5 +124,11 @@ describe('transcript quality checks — each one fires on the defect it names', 
 
     expect(audit(`I heard it played back myself. ${line}`).some((p) => p.includes('quotes the excluded interview'))).toBe(true);
     expect(audit('In the interview she told us that she thought it was a deer.').some((p) => p.includes('recounts the excluded interview'))).toBe(true);
+    expect(audit('He confessed to the detective that he took the car.').some((p) => p.includes('recounts the excluded interview'))).toBe(true);
+    expect(audit('Later she told detectives that she had been driving.').some((p) => p.includes('recounts the excluded interview'))).toBe(true);
+
+    // Testimony that only sounds like it: a denial, and a remark at the scene.
+    expect(audit('I have known him ten years. He never confessed to anything, because there was nothing to confess.')).toEqual([]);
+    expect(audit('When I got to the porch he told officers that he lived there and had lost his key.')).toEqual([]);
   });
 });
